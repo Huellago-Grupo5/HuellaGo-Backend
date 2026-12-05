@@ -88,7 +88,8 @@ public class SecurityConfiguration {
         http.authorizeHttpRequests(authorizationRegistry -> authorizationRegistry
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/auth/register", "/auth/login",
-                        "/auth/recuperar-contrasena", "/auth/restablecer-contrasena").permitAll()
+                        "/auth/recuperar-contrasena", "/auth/restablecer-contrasena",
+                        "/auth/verificar-correo", "/auth/reenviar-verificacion").permitAll()
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
                         "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                 .anyRequest().authenticated()

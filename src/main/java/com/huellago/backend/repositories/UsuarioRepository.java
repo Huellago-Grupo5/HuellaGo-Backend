@@ -16,7 +16,10 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
         Integer getNivel();
     }
 
-    @Query("select u.id as id, u.nombres as nombres, u.ecoPuntos as ecoPuntos, "
+    @Query("select u.id as id, case when lower(u.correo) like 'hg.integral.%@example.invalid' "
+            + "or lower(u.correo) like 'hg.ranking.demo.%@example.invalid' or lower(u.correo) = 'demo@huellago.test' "
+            + "then CONCAT(CONCAT(COALESCE(u.nombres, ''), ' '), COALESCE(u.apellidos, '')) else u.nombres end as nombres, "
+            + "u.ecoPuntos as ecoPuntos, "
             + "u.nivel as nivel from Usuario u where u.visibilidadComunidad = true "
             + "and u.ecoPuntos is not null and u.nivel is not null "
             + "order by u.ecoPuntos desc, u.id asc")

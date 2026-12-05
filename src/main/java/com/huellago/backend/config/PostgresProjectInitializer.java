@@ -2,14 +2,10 @@ package com.huellago.backend.config;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -22,17 +18,18 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 
-/** Runs PostgreSQL scripts after Hibernate, with support for dollar-quoted DO blocks. */
+/** Runs the single PostgreSQL data.sql script after Hibernate, including dollar-quoted DO blocks. */
 @Component
 @ConditionalOnProperty(name = "spring.jpa.hibernate.ddl-auto", havingValue = "update")
 public class PostgresProjectInitializer implements SmartInitializingSingleton {
-    private static final String MIGRATION_PATTERN = "classpath*:db/migration/V*.sql";
     private static final Pattern TRANSACTION_CONTROL = Pattern.compile(
             "(?is)^(?:\\s|--[^\\r\\n]*(?:\\r?\\n|$)|/\\*.*?\\*/)*(BEGIN|COMMIT|ROLLBACK)(?:\\s|;)*$");
     private final DataSource dataSource;
     @SuppressWarnings("unused")
     private final EntityManagerFactory entityManagerFactory;
     private final PathMatchingResourcePatternResolver resources = new PathMatchingResourcePatternResolver();
+    @org.springframework.beans.factory.annotation.Value("${huellago.db.load-demo-data:true}")
+    private boolean loadDemoData;
 
     public PostgresProjectInitializer(DataSource dataSource, EntityManagerFactory entityManagerFactory) {
         this.dataSource = dataSource;
@@ -42,56 +39,9 @@ public class PostgresProjectInitializer implements SmartInitializingSingleton {
     @Override
     public void afterSingletonsInstantiated() {
         try {
-            Resource[] migrations = resources.getResources(MIGRATION_PATTERN);
-            List<Resource> ordered = new ArrayList<>(List.of(migrations));
-            ordered.sort(Comparator.comparing(resource -> resource.getFilename()));
-            ensureHistoryTable();
-            for (Resource migration : ordered) {
-                applyMigration(migration);
-            }
             applyDataScript(resources.getResource("classpath:data.sql"));
         } catch (Exception exception) {
-            throw new IllegalStateException("No se pudo inicializar el esquema y los datos de HuellaGo", exception);
-        }
-    }
-
-    private void ensureHistoryTable() throws SQLException {
-        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
-            statement.execute("CREATE TABLE IF NOT EXISTS public.huellago_schema_migrations ("
-                    + "version varchar(255) PRIMARY KEY, checksum char(64) NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
-        }
-    }
-
-    private void applyMigration(Resource resource) throws IOException, SQLException {
-        String filename = resource.getFilename();
-        String version = filename.substring(0, filename.indexOf("__"));
-        String sql = resource.getContentAsString(StandardCharsets.UTF_8);
-        String checksum = sha256(sql);
-        try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                advisoryLock(connection);
-                String previous = findChecksum(connection, version);
-                if (previous != null) {
-                    if (!previous.equals(checksum)) {
-                        throw new SQLException("La migración " + version + " cambió después de aplicarse; no se ejecutará automáticamente");
-                    }
-                    connection.commit();
-                    return;
-                }
-                executeScript(connection, sql);
-                try (var insert = connection.prepareStatement(
-                        "INSERT INTO public.huellago_schema_migrations(version, checksum) VALUES (?, ?)")) {
-                    insert.setString(1, version);
-                    insert.setString(2, checksum);
-                    insert.executeUpdate();
-                }
-                connection.commit();
-            } catch (Exception exception) {
-                rollback(connection, exception);
-                if (exception instanceof SQLException sqlException) throw sqlException;
-                throw new SQLException("Falló la migración " + version, exception);
-            }
+            throw new IllegalStateException("No se pudo inicializar los datos de HuellaGo desde data.sql", exception);
         }
     }
 
@@ -102,6 +52,11 @@ public class PostgresProjectInitializer implements SmartInitializingSingleton {
             connection.setAutoCommit(false);
             try {
                 advisoryLock(connection);
+                try (var setting = connection.prepareStatement(
+                        "SELECT set_config('huellago.db.load_demo_data', ?, true)")) {
+                    setting.setString(1, Boolean.toString(loadDemoData));
+                    setting.execute();
+                }
                 executeScript(connection, sql);
                 connection.commit();
             } catch (Exception exception) {
@@ -115,16 +70,6 @@ public class PostgresProjectInitializer implements SmartInitializingSingleton {
     private static void advisoryLock(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.execute("SELECT pg_advisory_xact_lock(hashtext('HuellaGo automatic initializer'))");
-        }
-    }
-
-    private static String findChecksum(Connection connection, String version) throws SQLException {
-        try (var query = connection.prepareStatement(
-                "SELECT checksum FROM public.huellago_schema_migrations WHERE version = ?")) {
-            query.setString(1, version);
-            try (var result = query.executeQuery()) {
-                return result.next() ? result.getString(1).trim() : null;
-            }
         }
     }
 
@@ -202,14 +147,6 @@ public class PostgresProjectInitializer implements SmartInitializingSingleton {
             throw new IllegalArgumentException("SQL incompleto: literal, comentario o bloque dollar sin cerrar");
         }
         return statements;
-    }
-
-    private static String sha256(String value) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 no está disponible", exception);
-        }
     }
 
     private static void rollback(Connection connection, Exception original) {

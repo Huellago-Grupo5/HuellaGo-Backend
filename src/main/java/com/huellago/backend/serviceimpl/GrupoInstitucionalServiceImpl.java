@@ -69,6 +69,7 @@ public class GrupoInstitucionalServiceImpl implements GrupoInstitucionalService 
         vinculo.setInstitucion(invitacion.getInstitucion());
         vinculo.setRol(RolInstitucional.MIEMBRO);
         vinculo.setFechaAfiliacion(LocalDateTime.now());
+        vinculo.setEstado("ACTIVA");
         try {
             afiliaciones.saveAndFlush(vinculo);
             invitacion.setFechaUso(LocalDateTime.now());
@@ -119,7 +120,7 @@ public class GrupoInstitucionalServiceImpl implements GrupoInstitucionalService 
     public void eliminar(Long administradorId, Long institucionId, Long grupoId) {
         autorizacion.exigirAdministrador(administradorId, institucionId);
         GrupoInstitucional grupo = grupo(grupoId, institucionId);
-        if (afiliaciones.countByGrupo_Id(grupoId) != 0) throw error(HttpStatus.CONFLICT, "El grupo tiene miembros");
+        if (afiliaciones.countByGrupo_IdAndEstado(grupoId, "ACTIVA") != 0) throw error(HttpStatus.CONFLICT, "El grupo tiene miembros");
         grupos.delete(grupo);
         grupos.flush();
     }

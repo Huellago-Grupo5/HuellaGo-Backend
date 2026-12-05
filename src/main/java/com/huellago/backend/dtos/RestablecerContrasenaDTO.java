@@ -14,8 +14,13 @@ public class RestablecerContrasenaDTO {
     @jakarta.validation.constraints.Size(max = 512, message = "Token inválido")
     @lombok.ToString.Exclude
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
-    @Schema(description = "Token de recuperaci?n recibido por correo; ejemplo ficticio", example = "token-de-ejemplo")
+    @Schema(description = "Código de recuperación de un solo uso recibido por correo")
     private String token;
+    @jakarta.validation.constraints.Email(message = "El correo no es válido")
+    @jakarta.validation.constraints.Size(max = 120, message = "El correo admite máximo 120 caracteres")
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    @lombok.ToString.Exclude
+    private String correo;
     @com.huellago.backend.security.ContrasenaSegura
     @lombok.ToString.Exclude
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)

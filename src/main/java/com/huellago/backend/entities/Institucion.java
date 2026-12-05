@@ -13,11 +13,13 @@ public class Institucion {
     private TipoInstitucion tipo;
     @Column(nullable = false, length = 150)
     private String nombre;
+    @Column(length = 30)
+    private String siglas;
     @Column(nullable = false, length = 2)
     private String pais;
-    @Column(name = "identificador_fiscal", nullable = false, length = 30)
+    @Column(name = "identificador_fiscal", length = 30)
     private String identificadorFiscal;
-    @Column(name = "correo_contacto", nullable = false, length = 254)
+    @Column(name = "correo_contacto", length = 254)
     private String correoContacto;
     @Column(name = "fecha_registro", nullable = false)
     private LocalDateTime fechaRegistro;
@@ -27,6 +29,8 @@ public class Institucion {
     public void setTipo(TipoInstitucion tipo) { this.tipo = tipo; }
     public String getNombre() { return nombre; }
     public void setNombre(String nombre) { this.nombre = nombre; }
+    public String getSiglas() { return siglas; }
+    public void setSiglas(String siglas) { this.siglas = siglas; }
     public String getPais() { return pais; }
     public void setPais(String pais) { this.pais = pais; }
     public String getIdentificadorFiscal() { return identificadorFiscal; }

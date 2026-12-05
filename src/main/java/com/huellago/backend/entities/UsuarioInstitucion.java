@@ -22,6 +22,9 @@ public class UsuarioInstitucion {
     private GrupoInstitucional grupo;
     @Column(name = "fecha_afiliacion", nullable = false)
     private LocalDateTime fechaAfiliacion;
+    // Nullable in Hibernate so data.sql can safely backfill existing installations before enforcing NOT NULL.
+    @Column(length = 20)
+    private String estado = "ACTIVA";
 
     public Long getId() { return id; }
     public Usuario getUsuario() { return usuario; }
@@ -34,4 +37,6 @@ public class UsuarioInstitucion {
     public void setGrupo(GrupoInstitucional grupo) { this.grupo = grupo; }
     public LocalDateTime getFechaAfiliacion() { return fechaAfiliacion; }
     public void setFechaAfiliacion(LocalDateTime fechaAfiliacion) { this.fechaAfiliacion = fechaAfiliacion; }
+    public String getEstado() { return estado; }
+    public void setEstado(String estado) { this.estado = estado; }
 }

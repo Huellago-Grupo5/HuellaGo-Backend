@@ -32,7 +32,7 @@ public interface HuellaCarbonoRepository extends JpaRepository<HuellaCarbono, Lo
             + "h.periodoCalculo as periodoCalculo, h.unidadCalculo as unidadCalculo, "
             + "h.perimetroCalculo as perimetroCalculo, h.factoresAplicados as factoresAplicados "
             + "from HuellaCarbono h, UsuarioInstitucion ui "
-            + "where ui.usuario.id = h.usuario.id and ui.institucion.id = :institucionId "
+            + "where ui.usuario.id = h.usuario.id and ui.institucion.id = :institucionId and ui.estado = 'ACTIVA' "
             + "order by h.usuario.id asc, case when h.fechaCalculo is null then 1 else 0 end asc, "
             + "h.fechaCalculo desc, h.id desc")
     List<FilaInstitucional> historialInstitucional(@Param("institucionId") Long institucionId);

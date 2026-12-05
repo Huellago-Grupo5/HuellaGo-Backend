@@ -39,7 +39,7 @@ public class RecuperacionContrasenaServiceImpl implements com.huellago.backend.s
         // No revelar existencia ni producir tokens si no hay un canal de entrega configurado.
         correo.verificarConfiguracion();
         var usuario = usuarios.findByCorreoNormalizado(ValidacionCuenta.correo(dto.getCorreo()));
-        if (usuario == null) return new RecuperacionRespuestaDTO("Si la cuenta existe, se enviara un enlace de recuperacion al correo registrado");
+        if (usuario == null) return new RecuperacionRespuestaDTO("Si la cuenta existe, se enviara un codigo de recuperacion al correo registrado");
         usuarios.bloquearParaRecomendaciones(usuario.getId()).orElseThrow(this::invalido);
         entityManager.refresh(usuario);
         recuperaciones.eliminarDelUsuario(usuario.getId());
@@ -50,11 +50,12 @@ public class RecuperacionContrasenaServiceImpl implements com.huellago.backend.s
         fila.setCreadoEn(Instant.now()); fila.setExpiraEn(fila.getCreadoEn().plus(Duration.ofMinutes(15)));
         recuperaciones.saveAndFlush(fila);
         correo.enviar(usuario.getCorreo(), secreto);
-        return new RecuperacionRespuestaDTO("Si la cuenta existe, se enviara un enlace de recuperacion al correo registrado");
+        return new RecuperacionRespuestaDTO("Si la cuenta existe, se enviara un codigo de recuperacion al correo registrado");
     }
     @Transactional
     public void restablecer(RestablecerContrasenaDTO dto) {
         ValidacionCuenta.exigir(dto);
+        limite.limitarIntentoRestablecimiento(dto.getCorreo());
         // Tokens opacos de 256 bits: ningún JWT legado puede entrar en este mecanismo.
         if (!dto.getToken().matches("[A-Za-z0-9_-]{43}")) throw invalido();
         String digest = hash(dto.getToken());
@@ -64,7 +65,9 @@ public class RecuperacionContrasenaServiceImpl implements com.huellago.backend.s
         var usuario = usuarios.findById(id).orElseThrow(this::invalido);
         entityManager.refresh(usuario);
         if (fila.getConsumidoEn() != null || !fila.getExpiraEn().isAfter(Instant.now())
-                || !Objects.equals(fila.getCorreoDestino(), usuario.getCorreo())) throw invalido();
+                || !Objects.equals(fila.getCorreoDestino(), usuario.getCorreo())
+                || dto.getCorreo() != null && !dto.getCorreo().isBlank()
+                    && !Objects.equals(ValidacionCuenta.correo(fila.getCorreoDestino()), ValidacionCuenta.correo(dto.getCorreo()))) throw invalido();
         usuario.setContrasena(new BCryptPasswordEncoder().encode(dto.getNuevaContrasena()));
         usuario.setFechaActualizacion(LocalDateTime.now());
         usuarios.saveAndFlush(usuario);

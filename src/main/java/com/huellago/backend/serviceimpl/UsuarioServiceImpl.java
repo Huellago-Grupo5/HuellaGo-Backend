@@ -23,6 +23,7 @@ import com.huellago.backend.security.JwtUtilService;
 import com.huellago.backend.security.UserSecurity;
 import com.huellago.backend.services.UsuarioService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -54,6 +55,12 @@ public class UsuarioServiceImpl implements UsuarioService {
     @Autowired
     com.huellago.backend.repositories.RecuperacionContrasenaRepository recuperaciones;
 
+    @Autowired
+    com.huellago.backend.services.VerificacionCorreoService verificacionCorreo;
+
+    @Value("${huellago.verification.enabled:false}")
+    private boolean verificacionCorreoHabilitada;
+
 
     @Override
     @Transactional
@@ -73,6 +80,7 @@ public class UsuarioServiceImpl implements UsuarioService {
         usuario.setNombres(usuarioRegistroDTO.getNombres());
         usuario.setApellidos(usuarioRegistroDTO.getApellidos());
         usuario.setCorreo(usuarioRegistroDTO.getCorreo());
+        usuario.setCorreoVerificado(!verificacionCorreoHabilitada);
         usuario.setContrasena(new BCryptPasswordEncoder().encode(usuarioRegistroDTO.getContrasena()));
         usuario.setEcoPuntos(0);
         usuario.setNivel(1);
@@ -85,6 +93,9 @@ public class UsuarioServiceImpl implements UsuarioService {
         try { usuarioGuardado = usuarioRepository.saveAndFlush(usuario); }
         catch (org.springframework.dao.DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El correo ya está registrado");
+        }
+        if (verificacionCorreoHabilitada) {
+            verificacionCorreo.enviar(usuarioGuardado.getId(), usuarioGuardado.getCorreo(), "REGISTRO");
         }
         return new UsuarioRespuestaDTO(
                 usuarioGuardado.getId(),

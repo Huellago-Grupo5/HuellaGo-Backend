@@ -24,7 +24,7 @@ public interface RetoRepository extends JpaRepository<Reto, Integer>, RetoReport
 
     @Query("select r from Reto r where r.institucion is not null and exists "
             + "(select ui.id from UsuarioInstitucion ui where ui.usuario.id = :usuarioId "
-            + "and ui.institucion.id = r.institucion.id)")
+            + "and ui.institucion.id = r.institucion.id and ui.estado = 'ACTIVA')")
     Page<Reto> buscarCampanasVinculadas(@Param("usuarioId") Long usuarioId, Pageable pagina);
 
     @Query(value = "SELECT id FROM retos WHERE id = :id FOR UPDATE", nativeQuery = true)

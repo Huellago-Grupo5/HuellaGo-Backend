@@ -22,6 +22,9 @@ public class Usuario {
     private String nombres;
     private String apellidos;
     private String correo;
+    // data.sql supplies the safe default and non-null constraint after Hibernate creates the entity schema.
+    @Column(name = "correo_verificado")
+    private Boolean correoVerificado = true;
     @lombok.ToString.Exclude
     @JsonIgnore
     private String contrasena;

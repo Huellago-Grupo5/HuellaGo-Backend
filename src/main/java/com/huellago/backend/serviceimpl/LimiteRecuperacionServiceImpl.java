@@ -20,6 +20,9 @@ public class LimiteRecuperacionServiceImpl implements LimiteRecuperacionService 
     private final int maxIp;
     private final int capacidad;
     private final Map<String, Deque<Instant>> intentos = new HashMap<>();
+    private final Map<String, Deque<Instant>> intentosRestablecimiento = new HashMap<>();
+    private final int maxIntentosRestablecimiento;
+    private final Duration ventanaRestablecimiento;
     private Instant proximaLimpieza = Instant.MIN;
 
     public LimiteRecuperacionServiceImpl(Environment entorno, @Qualifier("recoveryRateClock") Clock reloj,
@@ -30,8 +33,12 @@ public class LimiteRecuperacionServiceImpl implements LimiteRecuperacionService 
         maxCorreo = entorno.getProperty("huellago.recovery.rate.account-limit", Integer.class, 3);
         maxIp = entorno.getProperty("huellago.recovery.rate.ip-limit", Integer.class, 20);
         capacidad = entorno.getProperty("huellago.recovery.rate.max-entries", Integer.class, 10000);
+        maxIntentosRestablecimiento = entorno.getProperty("huellago.recovery.rate.reset-attempt-limit", Integer.class, 8);
+        ventanaRestablecimiento = Duration.ofSeconds(entorno.getProperty("huellago.recovery.rate.reset-attempt-window-seconds", Long.class, 900L));
         if (segundos < 1 || pausa < 1 || pausa > segundos || maxCorreo < 1 || maxIp < 1 || capacidad < 2)
             throw new IllegalArgumentException("Configuración inválida del límite de recuperación");
+        if (maxIntentosRestablecimiento < 1 || ventanaRestablecimiento.isZero() || ventanaRestablecimiento.isNegative())
+            throw new IllegalArgumentException("Configuración inválida del límite de códigos de recuperación");
         ventana = Duration.ofSeconds(segundos); intervalo = Duration.ofSeconds(pausa);
     }
 
@@ -65,11 +72,40 @@ public class LimiteRecuperacionServiceImpl implements LimiteRecuperacionService 
         }
     }
 
+    @Override public void limitarIntentoRestablecimiento(String correo) {
+        String cuenta = ValidacionCuenta.correo(correo);
+        String cuentaKey = cuenta == null || cuenta.isBlank() ? null : "RESET-CUENTA:" + huella(cuenta);
+        String ipKey = origen.ipActual().map(ip -> "RESET-IP:" + huella(ip)).orElse(null);
+        synchronized (this) {
+            Instant ahora = reloj.instant();
+            Deque<Instant> porCuenta = cuentaKey == null ? null : vigentes(intentosRestablecimiento, cuentaKey, ahora);
+            Deque<Instant> porIp = ipKey == null ? null : vigentes(intentosRestablecimiento, ipKey, ahora);
+            if (porCuenta != null && porCuenta.size() >= maxIntentosRestablecimiento)
+                throw new LimiteRecuperacionException(ventanaRestablecimiento.toSeconds());
+            if (porIp != null && porIp.size() >= maxIntentosRestablecimiento * 3)
+                throw new LimiteRecuperacionException(ventanaRestablecimiento.toSeconds());
+            int nuevas = (cuentaKey != null && porCuenta == null ? 1 : 0) + (ipKey != null && porIp == null ? 1 : 0);
+            if (intentosRestablecimiento.size() + nuevas > capacidad)
+                throw new LimiteRecuperacionException(60);
+            if (cuentaKey != null) intentosRestablecimiento.computeIfAbsent(cuentaKey, k -> new ArrayDeque<>()).addLast(ahora);
+            if (ipKey != null) intentosRestablecimiento.computeIfAbsent(ipKey, k -> new ArrayDeque<>()).addLast(ahora);
+        }
+    }
+
     private Deque<Instant> vigentes(String key, Instant ahora) {
         Deque<Instant> cola = intentos.get(key);
         if (cola != null) {
             podar(cola, ahora);
             if (cola.isEmpty()) { intentos.remove(key); return null; }
+        }
+        return cola;
+    }
+    private Deque<Instant> vigentes(Map<String, Deque<Instant>> buckets, String key, Instant ahora) {
+        Deque<Instant> cola = buckets.get(key);
+        if (cola != null) {
+            Instant corte = ahora.minus(ventanaRestablecimiento);
+            while (!cola.isEmpty() && !cola.peekFirst().isAfter(corte)) cola.removeFirst();
+            if (cola.isEmpty()) { buckets.remove(key); return null; }
         }
         return cola;
     }
@@ -80,6 +116,11 @@ public class LimiteRecuperacionServiceImpl implements LimiteRecuperacionService 
     private void limpiar(Instant ahora) {
         intentos.values().forEach(c -> podar(c, ahora));
         intentos.entrySet().removeIf(e -> e.getValue().isEmpty());
+        intentosRestablecimiento.values().forEach(c -> {
+            Instant corte = ahora.minus(ventanaRestablecimiento);
+            while (!c.isEmpty() && !c.peekFirst().isAfter(corte)) c.removeFirst();
+        });
+        intentosRestablecimiento.entrySet().removeIf(e -> e.getValue().isEmpty());
         proximaLimpieza = ahora.plusSeconds(60);
     }
     @Scheduled(fixedDelay = 60000)

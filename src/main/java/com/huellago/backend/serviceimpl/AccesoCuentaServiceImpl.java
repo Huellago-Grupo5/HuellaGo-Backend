@@ -36,6 +36,9 @@ public class AccesoCuentaServiceImpl implements com.huellago.backend.services.Ac
         usuarios.bloquearParaRecomendaciones(usuario.getId()).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Credenciales inválidas"));
         entityManager.refresh(usuario);
+        if (!Boolean.TRUE.equals(usuario.getCorreoVerificado())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Debes verificar tu correo antes de iniciar sesión");
+        }
         var resultado = autenticacion.authenticate(new UsernamePasswordAuthenticationToken(dto.getCorreo(), dto.getContrasena()));
         UserSecurity principal = (UserSecurity) resultado.getPrincipal();
         String token = jwt.generateToken(principal);

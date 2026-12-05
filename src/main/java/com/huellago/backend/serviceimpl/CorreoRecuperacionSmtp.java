@@ -9,7 +9,6 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
-import java.net.URI;
 import com.huellago.backend.config.TextoLocalizado;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -28,11 +27,6 @@ public class CorreoRecuperacionSmtp implements CorreoRecuperacionService {
                     || proveedores.getIfAvailable() == null) throw indisponible();
             String from = entorno.getRequiredProperty("huellago.recovery.from");
             if (!from.matches("[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+")) throw indisponible();
-            URI url = URI.create(entorno.getRequiredProperty("huellago.recovery.reset-url"));
-            boolean local = "localhost".equals(url.getHost()) || "127.0.0.1".equals(url.getHost());
-            if (url.getHost() == null || url.getUserInfo() != null || url.getRawQuery() != null
-                    || url.getFragment() != null || !("https".equals(url.getScheme()) || local && "http".equals(url.getScheme())))
-                throw indisponible();
             if (proveedores.getIfAvailable() instanceof JavaMailSenderImpl smtp) {
                 var p = smtp.getJavaMailProperties();
                 boolean localSmtp = "localhost".equals(smtp.getHost()) || "127.0.0.1".equals(smtp.getHost());
@@ -54,8 +48,8 @@ public class CorreoRecuperacionSmtp implements CorreoRecuperacionService {
         mensaje.setFrom(entorno.getRequiredProperty("huellago.recovery.from"));
         mensaje.setTo(destinatario);
         mensaje.setSubject(localizar("Recuperación de contraseña HuellaGo"));
-        mensaje.setText(localizar("Usa el siguiente enlace en los próximos 15 minutos. Solo puede utilizarse una vez.") + "\n"
-                + entorno.getRequiredProperty("huellago.recovery.reset-url") + "?token=" + token
+        mensaje.setText(localizar("Introduce este código en HuellaGo durante los próximos 15 minutos. Solo puede utilizarse una vez.") + "\n\n"
+                + token + "\n\n"
                 + "\n" + localizar("Si no solicitaste este cambio, ignora este mensaje."));
         try { proveedores.getObject().send(mensaje); }
         catch (RuntimeException error) { throw indisponible(); }

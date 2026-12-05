@@ -100,7 +100,7 @@ public class ReporteInstitucionalServiceImpl implements ReporteInstitucionalServ
 
     private ReporteInstitucionalDTO.HuellaPromedio huella(Long institucionId,
             List<HuellaCarbonoRepository.FilaInstitucional> filas) {
-        long miembros = afiliaciones.countByInstitucion_Id(institucionId);
+        long miembros = afiliaciones.countByInstitucion_IdAndEstado(institucionId, "ACTIVA");
         Set<Long> observados = new HashSet<>();
         long conCalculo = 0;
         long considerados = 0;

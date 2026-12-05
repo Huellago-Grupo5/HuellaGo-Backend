@@ -1,5 +1,5 @@
 -- HuellaGo: datos ficticios integrales para las bases huellagodb y huellagodb_hu29_test.
--- PostgresProjectInitializer lo ejecuta tras Hibernate y las migraciones, en una transacción.
+-- PostgresProjectInitializer lo ejecuta tras Hibernate, en una transacción. Es el único script SQL de inicialización.
 -- Los catálogos y marcadores de prueba evitan duplicar registros al reiniciar.
 -- Las cuentas hg.integral.NN@example.invalid usan hashes de contraseña ficticios para desarrollo.
 -- Este archivo no contiene JWT, sesiones ni inferencias atribuidas a Ollama.
@@ -8,6 +8,124 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '180s';
 SET LOCAL client_encoding = 'UTF8';
+
+-- Esquema auxiliar de verificación y catálogo institucional. Hibernate crea y actualiza
+-- las tablas modeladas por JPA antes de ejecutar este archivo.
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo_verificado boolean DEFAULT true;
+UPDATE usuarios SET correo_verificado = true WHERE correo_verificado IS NULL;
+ALTER TABLE usuarios ALTER COLUMN correo_verificado SET DEFAULT true;
+ALTER TABLE usuarios ALTER COLUMN correo_verificado SET NOT NULL;
+
+ALTER TABLE instituciones ALTER COLUMN identificador_fiscal DROP NOT NULL;
+ALTER TABLE instituciones ALTER COLUMN correo_contacto DROP NOT NULL;
+ALTER TABLE instituciones ADD COLUMN IF NOT EXISTS siglas varchar(30);
+UPDATE instituciones SET siglas = CASE lower(nombre)
+    WHEN lower('Universidad Peruana de Ciencias Aplicadas') THEN 'UPC'
+    WHEN lower('Pontificia Universidad Católica del Perú') THEN 'PUCP'
+    WHEN lower('Universidad Nacional Mayor de San Marcos') THEN 'UNMSM'
+    WHEN lower('Universidad de Lima') THEN 'ULIMA'
+    WHEN lower('Universidad Nacional de Ingeniería') THEN 'UNI'
+    ELSE siglas END
+WHERE tipo='UNIVERSIDAD' AND siglas IS NULL;
+
+-- Conserva todos los vínculos. Para universidades heredadas, la afiliación más reciente queda activa.
+ALTER TABLE usuarios_instituciones ADD COLUMN IF NOT EXISTS estado varchar(20);
+WITH usuarios_por_reparar AS (
+    SELECT DISTINCT ui.usuario_id FROM usuarios_instituciones ui
+    JOIN instituciones i ON i.id=ui.institucion_id
+    WHERE i.tipo='UNIVERSIDAD' AND ui.estado IS NULL
+), ordenados AS (
+    SELECT ui.id, row_number() OVER (PARTITION BY ui.usuario_id ORDER BY ui.fecha_afiliacion DESC, ui.id DESC) AS posicion
+    FROM usuarios_instituciones ui JOIN instituciones i ON i.id=ui.institucion_id
+    JOIN usuarios_por_reparar u ON u.usuario_id=ui.usuario_id
+    WHERE i.tipo='UNIVERSIDAD'
+)
+UPDATE usuarios_instituciones ui SET estado=CASE WHEN o.posicion=1 THEN 'ACTIVA' ELSE 'INACTIVA' END
+FROM ordenados o WHERE o.id=ui.id;
+UPDATE usuarios_instituciones SET estado='ACTIVA' WHERE estado IS NULL;
+ALTER TABLE usuarios_instituciones ALTER COLUMN estado SET DEFAULT 'ACTIVA';
+ALTER TABLE usuarios_instituciones ALTER COLUMN estado SET NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_usuarios_instituciones_usuario_estado
+    ON usuarios_instituciones(usuario_id,estado,institucion_id);
+DO $afiliacion_estado$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='ck_usuarios_instituciones_estado'
+                   AND conrelid='usuarios_instituciones'::regclass) THEN
+        ALTER TABLE usuarios_instituciones ADD CONSTRAINT ck_usuarios_instituciones_estado
+            CHECK (estado IN ('ACTIVA','INACTIVA'));
+    END IF;
+END
+$afiliacion_estado$;
+
+CREATE TABLE IF NOT EXISTS codigos_verificacion_correo (
+    id bigserial PRIMARY KEY,
+    usuario_id bigint NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    correo varchar(254) NOT NULL,
+    proposito varchar(30) NOT NULL,
+    codigo_hash varchar(100) NOT NULL,
+    creado_en timestamptz NOT NULL DEFAULT now(),
+    vence_en timestamptz NOT NULL,
+    intentos integer NOT NULL DEFAULT 0 CHECK (intentos >= 0),
+    enviado_en timestamptz NOT NULL DEFAULT now(),
+    usado_en timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_codigos_verificacion_usuario_proposito
+    ON codigos_verificacion_correo(usuario_id, proposito, creado_en DESC);
+
+CREATE TABLE IF NOT EXISTS dominios_institucion (
+    id bigserial PRIMARY KEY,
+    institucion_id bigint NOT NULL REFERENCES instituciones(id) ON DELETE CASCADE,
+    dominio varchar(190) NOT NULL,
+    UNIQUE (institucion_id, dominio)
+);
+
+CREATE TABLE IF NOT EXISTS solicitudes_universidad (
+    id bigserial PRIMARY KEY,
+    usuario_id bigint NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    nombre varchar(180) NOT NULL,
+    pais varchar(2) NOT NULL,
+    sitio_web varchar(255) NOT NULL,
+    estado varchar(20) NOT NULL DEFAULT 'PENDIENTE'
+        CHECK (estado IN ('PENDIENTE', 'APROBADA', 'RECHAZADA')),
+    creada_en timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_solicitudes_universidad_estado ON solicitudes_universidad(estado, creada_en);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_solicitud_universidad_pendiente_usuario_nombre
+    ON solicitudes_universidad(usuario_id, lower(nombre)) WHERE estado='PENDIENTE';
+
+-- Catálogo oficial inicial, sin identificadores fiscales ni correos de contacto inventados.
+-- El bloqueo de inicialización y NOT EXISTS evitan duplicados en ejecuciones repetidas.
+INSERT INTO instituciones(tipo, nombre, siglas, pais, identificador_fiscal, correo_contacto, fecha_registro)
+SELECT 'UNIVERSIDAD', v.nombre, v.siglas, 'PE', NULL, NULL, now()
+FROM (VALUES
+    ('Universidad Peruana de Ciencias Aplicadas','UPC'),
+    ('Pontificia Universidad Católica del Perú','PUCP'),
+    ('Universidad Nacional Mayor de San Marcos','UNMSM'),
+    ('Universidad de Lima','ULIMA'),
+    ('Universidad Nacional de Ingeniería','UNI')
+) AS v(nombre,siglas)
+WHERE NOT EXISTS (
+    SELECT 1 FROM instituciones i
+    WHERE i.tipo = 'UNIVERSIDAD' AND i.pais = 'PE' AND lower(i.nombre) = lower(v.nombre)
+);
+
+INSERT INTO dominios_institucion(institucion_id, dominio)
+SELECT i.id, d.dominio
+FROM (VALUES
+    ('Universidad Peruana de Ciencias Aplicadas', 'upc.edu.pe'),
+    ('Pontificia Universidad Católica del Perú', 'pucp.edu.pe'),
+    ('Pontificia Universidad Católica del Perú', 'pucp.pe'),
+    ('Universidad Nacional Mayor de San Marcos', 'unmsm.edu.pe'),
+    ('Universidad de Lima', 'aloe.ulima.edu.pe'),
+    ('Universidad Nacional de Ingeniería', 'uni.pe')
+) AS d(nombre, dominio)
+JOIN instituciones i ON i.tipo = 'UNIVERSIDAD' AND i.pais = 'PE'
+    AND lower(i.nombre) = lower(d.nombre)
+ON CONFLICT (institucion_id, dominio) DO NOTHING;
+
+-- Renombra únicamente la cuenta demo fija si conserva el nombre genérico inicial.
+UPDATE usuarios SET nombres='Cecilia', apellidos='Rojas'
+WHERE lower(correo)='demo@huellago.test' AND nombres='Usuario Demo' AND apellidos='HuellaGo';
 
 DO $huellago$
 DECLARE
@@ -55,6 +173,10 @@ v_n integer;
     v_total integer;
     v_hash_prueba text := '$2a$10$LG2eDhPjWKZnURCcK1OkKujLR2U2gxc.msgIYoZWqPGFw/6q4y2A.';
 BEGIN
+    IF current_setting('huellago.db.load_demo_data', true) IS DISTINCT FROM 'true' THEN
+        RETURN;
+    END IF;
+
     IF current_database() NOT IN ('huellagodb', 'huellagodb_hu29_test') THEN
         RAISE EXCEPTION 'Destino no autorizado: % (usar huellagodb o huellagodb_hu29_test)', current_database();
 END IF;
@@ -412,6 +534,120 @@ END IF;
     RAISE NOTICE 'HuellaGo integral: 30 usuarios, 3 instituciones, 6 grupos, 27 afiliaciones, 81 huellas, 4 canónicas, 18 asociaciones, 15 retos y 3 resultados colectivos preparados';
 END
 $huellago$;
+
+-- Usuarios ficticios para probar los rankings. Esta sección solo corre cuando
+-- HUELLAGO_DB_LOAD_DEMO_DATA=true; conserva los registros existentes y no
+-- toca puntos ni afiliaciones de cuentas reales.
+DO $ranking_demo$
+DECLARE
+    v_num integer;
+    v_email text;
+    v_user_id bigint;
+    v_institution_id bigint;
+    v_institution_name text;
+    v_institution_sigla text;
+    v_points integer;
+    v_count integer;
+    v_password_hash constant text := '$2a$10$RWKOCtMU/y8z8jEF6TaLAORj.OW77tfhdroZEYeV/62tSC.tTNsN.';
+    v_full_name text;
+    v_demo_names constant text[] := ARRAY[
+        'Alejandro Quispe','Mariana Flores','Rodrigo Chávez','Fernanda Ríos','Luis Mendoza',
+        'Sofía Gutiérrez','Nicolás Paredes','Valentina Herrera','Camila Rojas','Mateo Salazar',
+        'Daniela Vargas','Sebastián Castro','Lucía Medina','Gabriel Torres','Emilia Navarro',
+        'Joaquín Cárdenas','Micaela Reyes','Diego Morales','Paula Campos','Martín Espinoza',
+        'Andrea Castillo','Thiago Ponce','Renata Aguilar','Felipe Cabrera','Gabriela Fuentes',
+        'Adrián Valdez','Julieta Peña','Samuel Lozano','Ximena Flores','Bruno Silva',
+        'Catalina León','Rafael Soto','Natalia Ibarra','Álvaro Núñez','Isabella Vega',
+        'Tomás Villanueva','Elena Carrasco','Benjamín Chávez','Aitana Tapia','Esteban Rivas',
+        'Carla Palacios','Matías Córdova','Abril Mendoza','Santiago Acosta','Ana Beltrán',
+        'Leonardo Cáceres','Claudia Hurtado','Franco Peralta','Zoe Escalante','Cristian Valdivia',
+        'Fiorella Bustamante','Marco Zamora','Melissa Barrientos','Eduardo Arce','Pilar Noriega',
+        'Andrés Salinas','Kiara Pacheco','Jaime Paredes','Ariana Delgado','César Alfaro',
+        'Milagros Cueva','Iván Lazo','Noelia Vera','Gonzalo Carpio','Teresa Ugarte',
+        'Bruno Tello','Marisol Neyra','Raúl Meza','Patricia Huamán','Hugo Salcedo'
+    ];
+BEGIN
+    IF current_setting('huellago.db.load_demo_data', true) IS DISTINCT FROM 'true' THEN
+        RETURN;
+    END IF;
+    IF current_database() NOT IN ('huellagodb', 'huellagodb_hu29_test') THEN
+        RAISE EXCEPTION 'Destino no autorizado para usuarios demo de ranking: %', current_database();
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('HuellaGo_Ranking_Demo_Users_v1'));
+
+    -- Los 30 usuarios HG Integral son fixtures conocidos por su correo reservado.
+    -- Solo se actualizan sus campos de nombre; puntos y relaciones quedan intactos.
+    FOR v_num IN 1..30 LOOP
+        v_full_name := v_demo_names[v_num];
+        UPDATE usuarios SET nombres=split_part(v_full_name,' ',1), apellidos=split_part(v_full_name,' ',2)
+        WHERE lower(correo)='hg.integral.'||lpad(v_num::text,2,'0')||'@example.invalid';
+    END LOOP;
+
+    FOR v_num IN 1..70 LOOP
+        v_email := 'hg.ranking.demo.' || lpad(v_num::text, 3, '0') || '@example.invalid';
+        v_full_name := v_demo_names[v_num];
+        v_institution_sigla := CASE
+            WHEN v_num <= 15 THEN 'UPC'
+            WHEN v_num <= 27 THEN 'PUCP'
+            WHEN v_num <= 45 THEN 'UNMSM'
+            WHEN v_num <= 55 THEN 'ULIMA'
+            ELSE 'UNI'
+        END;
+        v_institution_name := CASE v_institution_sigla
+            WHEN 'UPC' THEN 'Universidad Peruana de Ciencias Aplicadas'
+            WHEN 'PUCP' THEN 'Pontificia Universidad Católica del Perú'
+            WHEN 'UNMSM' THEN 'Universidad Nacional Mayor de San Marcos'
+            WHEN 'ULIMA' THEN 'Universidad de Lima'
+            ELSE 'Universidad Nacional de Ingeniería'
+        END;
+        v_points := 50 + (v_num * 37);
+
+        SELECT id INTO v_institution_id FROM instituciones
+        WHERE tipo='UNIVERSIDAD' AND pais='PE' AND siglas=v_institution_sigla
+        ORDER BY id LIMIT 1;
+        IF v_institution_id IS NULL THEN
+            RAISE EXCEPTION 'Falta la universidad inicial % (%)', v_institution_name, v_institution_sigla;
+        END IF;
+
+        INSERT INTO usuarios(nombres,apellidos,correo,contrasena,correo_verificado,eco_puntos,nivel,
+                             notificaciones_activas,visibilidad_comunidad,tema_preferido,unidades_preferidas,
+                             fecha_creacion,fecha_actualizacion)
+        SELECT split_part(v_full_name,' ',1), split_part(v_full_name,' ',2),
+               v_email, v_password_hash, true, v_points, (v_points / 100) + 1,
+               false, true, 'claro', 'metric', now(), now()
+        WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(correo)=lower(v_email));
+
+        SELECT id INTO v_user_id FROM usuarios WHERE lower(correo)=lower(v_email);
+        IF v_user_id IS NULL THEN
+            RAISE EXCEPTION 'No se pudo resolver la cuenta demo %', v_email;
+        END IF;
+
+        UPDATE usuarios SET nombres=split_part(v_full_name,' ',1), apellidos=split_part(v_full_name,' ',2)
+        WHERE id=v_user_id;
+
+        -- Solo repara vínculos de las cuentas con marcador demo reservado;
+        -- usuarios y afiliaciones reales no se consultan para ser modificados.
+        UPDATE usuarios_instituciones SET estado='INACTIVA'
+        WHERE usuario_id=v_user_id AND estado='ACTIVA' AND institucion_id<>v_institution_id
+          AND EXISTS (SELECT 1 FROM usuarios WHERE id=v_user_id AND correo LIKE 'hg.ranking.demo.%@example.invalid');
+        UPDATE usuarios_instituciones SET estado='ACTIVA', rol='MIEMBRO', grupo_id=NULL
+        WHERE usuario_id=v_user_id AND institucion_id=v_institution_id;
+        GET DIAGNOSTICS v_count = ROW_COUNT;
+        IF v_count=0 THEN
+            INSERT INTO usuarios_instituciones(usuario_id,institucion_id,rol,grupo_id,fecha_afiliacion,estado)
+            SELECT v_user_id,v_institution_id,'MIEMBRO',NULL,now(),'ACTIVA'
+            WHERE NOT EXISTS (SELECT 1 FROM usuarios_instituciones
+                              WHERE usuario_id=v_user_id AND institucion_id=v_institution_id);
+        END IF;
+    END LOOP;
+
+    IF (SELECT count(*) FROM usuarios WHERE correo LIKE 'hg.ranking.demo.%@example.invalid') <> 70
+       OR (SELECT count(*) FROM usuarios_instituciones ui JOIN usuarios u ON u.id=ui.usuario_id
+           WHERE u.correo LIKE 'hg.ranking.demo.%@example.invalid' AND ui.estado='ACTIVA') <> 70 THEN
+        RAISE EXCEPTION 'El conjunto demo del ranking está incompleto o tiene afiliaciones activas duplicadas';
+    END IF;
+END
+$ranking_demo$;
 
 -- Consulta informativa dentro de la misma transacción; el COMMIT solo se alcanza
 -- si el bloque anterior y todas sus aserciones terminaron sin error.

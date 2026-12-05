@@ -16,7 +16,7 @@ public class AutorizacionInstitucionalService {
     }
 
     public boolean esMiembro(Long usuarioId, Long institucionId) {
-        return usuarioId != null && afiliaciones.existsByUsuario_IdAndInstitucion_Id(usuarioId, institucionId);
+        return usuarioId != null && afiliaciones.existsByUsuario_IdAndInstitucion_IdAndEstado(usuarioId, institucionId, "ACTIVA");
     }
 
     public void exigirMiembro(Long usuarioId, Long institucionId) {
@@ -27,8 +27,8 @@ public class AutorizacionInstitucionalService {
 
     @Transactional(readOnly = true)
     public void exigirAdministradorConsulta(Long usuarioId, Long institucionId) {
-        if (usuarioId == null || !afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRol(
-                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL)) {
+        if (usuarioId == null || !afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRolAndEstado(
+                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL, "ACTIVA")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes acceso administrativo a esta institución");
         }
     }
@@ -38,6 +38,9 @@ public class AutorizacionInstitucionalService {
         var vinculo = afiliaciones.bloquearVinculo(usuarioId, institucionId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes acceso administrativo a esta institución"));
         if (vinculo.getRol() != RolInstitucional.ADMIN_INSTITUCIONAL) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes acceso administrativo a esta institución");
+        }
+        if (!"ACTIVA".equals(vinculo.getEstado())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes acceso administrativo a esta institución");
         }
     }

@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
 
 @Service
 public class InstitucionServiceImpl implements InstitucionService {
@@ -23,6 +24,8 @@ public class InstitucionServiceImpl implements InstitucionService {
     private final UsuarioInstitucionRepository afiliaciones;
     private final UsuarioRepository usuarios;
     private final GrupoInstitucionalRepository grupos;
+    @Value("${huellago.institutions.admin-emails:}")
+    private String adminEmails;
 
     public InstitucionServiceImpl(InstitucionRepository instituciones,
             UsuarioInstitucionRepository afiliaciones, UsuarioRepository usuarios,
@@ -38,6 +41,10 @@ public class InstitucionServiceImpl implements InstitucionService {
     public InstitucionRespuestaDTO registrar(Long usuarioId, InstitucionRegistroDTO datos) {
         Usuario representante = usuarios.findById(usuarioId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Usuario autenticado no disponible"));
+        boolean permitido = java.util.Arrays.stream(adminEmails.split(","))
+                .map(String::trim).anyMatch(email -> email.equalsIgnoreCase(representante.getCorreo()));
+        if (!permitido) throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "La creación de instituciones está reservada a administradores autorizados");
         String nombre = datos.nombre().trim();
         if (nombre.length() < 3) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -67,6 +74,7 @@ public class InstitucionServiceImpl implements InstitucionService {
             afiliacion.setUsuario(representante);
             afiliacion.setRol(RolInstitucional.ADMIN_INSTITUCIONAL);
             afiliacion.setFechaAfiliacion(LocalDateTime.now());
+            afiliacion.setEstado("ACTIVA");
             afiliaciones.saveAndFlush(afiliacion);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -80,8 +88,8 @@ public class InstitucionServiceImpl implements InstitucionService {
     public InstitucionRespuestaDTO consultarAdministracion(Long usuarioId, Long institucionId) {
         Institucion institucion = instituciones.findById(institucionId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Institución no encontrada"));
-        if (!afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRol(
-                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL)) {
+        if (!afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRolAndEstado(
+                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL, "ACTIVA")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes acceso administrativo a esta institución");
         }
@@ -97,8 +105,8 @@ public class InstitucionServiceImpl implements InstitucionService {
                 "Institución inválida");
         if (!instituciones.existsById(institucionId)) throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "Institución no encontrada");
-        if (!afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRol(
-                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL))
+        if (!afiliaciones.existsByUsuario_IdAndInstitucion_IdAndRolAndEstado(
+                usuarioId, institucionId, RolInstitucional.ADMIN_INSTITUCIONAL, "ACTIVA"))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes acceso administrativo a esta institución");
         var filas = afiliaciones.listarRanking(institucionId);
@@ -127,7 +135,8 @@ public class InstitucionServiceImpl implements InstitucionService {
         return afiliaciones.findByUsuario_IdOrderByIdAsc(usuarioId).stream()
                 .map(v -> new com.huellago.backend.dtos.InstitucionAfiliacionDTO(v.getInstitucion().getId(),
                         v.getInstitucion().getNombre(), v.getInstitucion().getTipo(), v.getRol(),
-                        v.getGrupo() == null ? null : v.getGrupo().getNombre()))
+                        v.getGrupo() == null ? null : v.getGrupo().getNombre(), v.getEstado(),
+                        v.getFechaAfiliacion(), v.getInstitucion().getSiglas()))
                 .toList();
     }
 
